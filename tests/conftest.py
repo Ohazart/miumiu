@@ -74,6 +74,11 @@ def points_voute(pas=0.5):
     x = np.arange(0.5, LONGUEUR, pas)
     y = np.arange(0.5, LARGEUR, pas)
     grille = np.array([[xi, yi] for xi in x for yi in y])
+    x0, x1, y0, y1 = TROU
+    dans_trou = (
+        (grille[:, 0] > x0) & (grille[:, 0] < x1) & (grille[:, 1] > y0) & (grille[:, 1] < y1)
+    )
+    grille = grille[~dans_trou]
     return _surface(grille[:, 0], grille[:, 1])
 
 

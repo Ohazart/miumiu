@@ -75,3 +75,37 @@ def test_export_reel_isole_la_non_conformite_sur_les_parois(dossier_donnees_reel
     assert zone is not None
     assert zone.details["raideur_mediane"] > 2.0
     assert zone.details["nb"] == resultat.maillage.statistiques["aretes_trop_longues"]
+
+
+def test_le_mode_strict_refuse_les_points_hors_domaine(dossier_donnees_reelles, tmp_path):
+    with pytest.raises(ErreurEntree) as erreur:
+        executer(
+            dossier_donnees_reelles,
+            str(tmp_path / "sortie"),
+            Parametres(unite="m", mode="strict"),
+        )
+    assert erreur.value.code == "POINTS_HORS_DOMAINE"
+    assert erreur.value.details["hors_domaine"] > 0
+    assert len(erreur.value.details["emprise_hors_domaine"]) == 6
+
+
+def test_le_contrat_declare_des_defauts_mesures(dossier_donnees_reelles, tmp_path):
+    import json
+
+    parametres = Parametres(unite="m", politique_plis="ecarter")
+    resultat = executer(dossier_donnees_reelles, str(tmp_path / "sortie"), parametres)
+    contenu = json.loads((tmp_path / "sortie" / "rapport_triangulation.json").read_text(encoding="utf-8"))
+
+    assert contenu["schema_version"] == "miumiu.strict.v1"
+    assert contenu["status"] == resultat.verdict
+    assert contenu["mode"] == "standard"
+    assert contenu["mesh"]["nonmanifold_edges"] == 0
+    assert contenu["mesh"]["new_vertices"] > 0
+    assert contenu["mesh"]["unused_input_points"] > 0
+    assert contenu["constraints"]["missing_edges"] == resultat.maillage.statistiques[
+        "contraintes_non_couvertes"
+    ]
+    assert (
+        contenu["constraints"]["point_curve_connections_preserved"]
+        <= contenu["constraints"]["point_curve_connections_expected"]
+    )
