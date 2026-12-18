@@ -255,29 +255,8 @@ def verifier_fichiers(folder):
     return lignes, erreurs
 
 
-def main():
-    folder = rs.BrowseForFolder(message="Dossier export MIUMIU")
-    if not folder:
-        print("Export annule : aucun dossier choisi")
-        return
-
-    point_ids = rs.GetObjects(
-        "Selectionner les points de l'intrados",
-        rs.filter.point | rs.filter.pointcloud,
-        preselect=True,
-    )
-    if not point_ids:
-        print("Aucun point selectionne : export annule")
-        return
-
-    outer_id = rs.GetObject("Selectionner le contour exterieur", rs.filter.curve)
-    if not outer_id:
-        print("Contour exterieur obligatoire : export annule")
-        return
-
-    hole_ids = rs.GetObjects("Selectionner les trous (Entree = aucun)", rs.filter.curve) or []
-    guide_ids = rs.GetObjects("Selectionner les guides (Entree = aucun)", rs.filter.curve) or []
-    mesh_ids = rs.GetObjects("Selectionner les maillages (Entree = aucun)", rs.filter.mesh) or []
+def exporter(folder, point_ids, outer_id, hole_ids, guide_ids, mesh_ids):
+    """Ecrit les CSV et le rapport dans folder ; renvoie (info, erreurs)."""
 
     info = []
     erreurs = []
@@ -330,6 +309,8 @@ def main():
 
     lignes_verification, erreurs_fichiers = verifier_fichiers(folder)
     info.extend(lignes_verification)
+    if erreurs_fichiers:
+        erreurs.append("%d fichiers manquants ou vides" % erreurs_fichiers)
     info.append("Erreurs export : %d" % (len(erreurs) + erreurs_fichiers))
     info.extend(erreurs)
 
@@ -339,8 +320,37 @@ def main():
     finally:
         f.close()
 
+    return info, list(erreurs)
+
+
+def main():
+    folder = rs.BrowseForFolder(message="Dossier export MIUMIU")
+    if not folder:
+        print("Export annule : aucun dossier choisi")
+        return
+
+    point_ids = rs.GetObjects(
+        "Selectionner les points de l'intrados",
+        rs.filter.point | rs.filter.pointcloud,
+        preselect=True,
+    )
+    if not point_ids:
+        print("Aucun point selectionne : export annule")
+        return
+
+    outer_id = rs.GetObject("Selectionner le contour exterieur", rs.filter.curve)
+    if not outer_id:
+        print("Contour exterieur obligatoire : export annule")
+        return
+
+    hole_ids = rs.GetObjects("Selectionner les trous (Entree = aucun)", rs.filter.curve) or []
+    guide_ids = rs.GetObjects("Selectionner les guides (Entree = aucun)", rs.filter.curve) or []
+    mesh_ids = rs.GetObjects("Selectionner les maillages (Entree = aucun)", rs.filter.mesh) or []
+
+    info, erreurs = exporter(folder, point_ids, outer_id, hole_ids, guide_ids, mesh_ids)
+
     print("\n".join(info))
-    if erreurs or erreurs_fichiers:
+    if erreurs:
         print("ATTENTION : export incomplet, voir info.txt")
     print("Export termine : %s" % folder)
 
