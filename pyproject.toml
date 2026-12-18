@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "miumiu-intrados"
+version = "0.1.0"
+description = "Triangulation contrainte de l'intrados d'une voute a partir des exports Rhino"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.24",
+    "scipy>=1.11",
+    "shapely>=2.0",
+    "triangle>=20250106",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+intrados = "intrados.cli:main"
+intrados-verification = "intrados.cli:main_verification"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
