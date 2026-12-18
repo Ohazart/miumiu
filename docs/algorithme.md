@@ -80,17 +80,114 @@ Autres contrôles : aires UV/3D, orientation, arêtes de bord et nombre de boucl
 caractéristique d'Euler, triangles dans le trou, triangles hors domaine, longueurs
 min/max, angles faibles, triangles dégénérés.
 
-## 7. Sorties
+## 7. Mode strict
 
-- `intrados_maillage.obj` : maillage 3D.
+`--mode strict` remplace la triangulation de Delaunay raffinée par une triangulation
+contrainte **sans aucun point de Steiner** :
+
+| Contrainte | Comportement en mode strict |
+|---|---|
+| Sommets créés par la triangulation | interdits (`pQY` de `triangle`, aucun raffinage) |
+| Points du relevé | tous conservés ; un point hors domaine fait **refuser l'entrée** (`POINTS_HORS_DOMAINE`) au lieu d'être écarté |
+| Points déplacés | aucun : chaque sommet provient d'un point, d'une courbe ou d'un nœud de courbe |
+| Connexions CRV | obligatoires (`CONTRAINTES_NON_COUVERTES` bloque) |
+| Contour et trous | limites infranchissables (`TRIANGLES_HORS_DOMAINE`, `TROU_ENVAHI`) |
+| Longueur maximale | critère *recherché* : `ARETES_TROP_LONGUES` devient un avertissement, car l'atteindre exigerait d'ajouter des sommets |
+| Longueur minimale | seuil d'alerte (`ARETES_TROP_COURTES`) |
+| Replis géométriques | refusés : `--plis ecarter` est rejeté par la configuration |
+| Taille des arêtes | `--longueur-max` ne pilote plus l'aire cible de `triangle` |
+
+Le mode strict est donc plus faible sur la taille des mailles et plus fort sur la
+fidélité à la géométrie : il ne peut pas, par construction, garantir 1,20 m sur des
+zones où les points sources sont éloignés.
+
+## 8. Verdict et codes de sortie
+
+Le verdict est calculé sur les diagnostics produits :
+
+| Verdict | Condition | `importable` | Code de sortie |
+|---|---|---|---|
+| `CONFORME` | aucune erreur, aucun avertissement | oui | 0 |
+| `AVERTISSEMENT` | aucun diagnostic d'erreur, au moins un avertissement | oui | 1 |
+| `REFUSE` | au moins une erreur | non | 2 |
+| — | entrée illisible ou incohérente (`ErreurEntree`) | non | 3 |
+
+Les avertissements sont des critères secondaires dépassés (arêtes longues, arêtes
+courtes, angles faibles, zone de paroi verticale, unité imposée, plis écartés) ; les
+erreurs sont des ruptures de contrat (contrainte non couverte, triangle hors domaine
+ou dans un trou, orientation incohérente, non-manifold, points manquants, sommets
+ajoutés en mode strict).
+
+## 9. Vérification indépendante
+
+`intrados-verification` (ou `--verifier`) relit l'OBJ et les exports sans réutiliser le
+PSLG, la carte ni les contrôles internes, et refait ses propres mesures :
+
+| Mesure | Méthode | Conséquence |
+|---|---|---|
+| `INDICES_INVALIDES`, `FACES_REPETITIVES`, `FACES_DEGENEREES`, `AIRE_NULLE` | relecture de l'OBJ | erreur |
+| `NON_MANIFOLD` | arêtes partagées par plus de deux faces | erreur |
+| `ORIENTATION_INCOHERENTE` | arêtes parcourues dans le même sens par deux faces | erreur |
+| `BOUCLES_FRONTIERE`, `CARACTERISTIQUE_EULER` | nombre de boucles de bord, Euler | avertissement |
+| `SOMMETS_CONFONDUS` | paires de sommets sous la tolérance | erreur |
+| `CONTRAINTES_NON_COUVERTES` | couverture en 3D des segments retenus par les arêtes de l'OBJ | erreur |
+| `POINTS_SOURCE_MANQUANTS` | chaque point du relevé doit être un sommet | erreur |
+| `SOMMETS_NON_JUSTIFIES` | sommets absents de la géométrie exportée | avertissement (erreur en mode strict) |
+| `CONTRAT_INCOHERENT` | écart des contraintes retenues à la géométrie exportée > max(20 mm, 10 × tolérance) | avertissement |
+| `IDENTIFIANTS_INCOHERENTS` | `points_identifiants.csv` ne décrit pas exactement les sommets de l'OBJ | erreur |
+| `CONTRAINTE_ABSENTE` | une arête de `contraintes_aretes.csv` n'existe pas dans l'OBJ (`E_C ⊆ E_M`) | erreur |
+
+Le contrat vérifié est celui que le moteur déclare : `contraintes_retenues.csv`
+contient les segments qu'il s'engage à respecter. Les contraintes exportées qu'il
+écarte sont motivées dans son journal (`POINTS_HORS_DOMAINE`, `PLIS_GEOMETRIQUES`,
+`SEGMENTS_ECRASES`, `guides_ecartes`), et la comparaison des décomptes
+(`contraintes_exportees`, `contraintes_retenues`) est publiée.
+
+## 10. Sorties
+
+- `intrados_maillage.obj` : maillage 3D, coordonnées en mètres.
+- `rapport_triangulation.json` : contrat `miumiu.strict.v1` (voir ci-dessous).
 - `rapport_triangulation.txt` : sections entrée, unités, carte, PSLG, maillage,
-  contrôles, paramètres, diagnostics, verdict.
-- `rapport_triangulation.json` : même contenu, exploitable par un appelant.
+  contrôles, référence, conformité, paramètres, diagnostics, verdict.
+- `contraintes_retenues.csv` : segments contraints que le maillage doit honorer,
+  `idx;x1;y1;z1;x2;y2;z2`.
+- `points_identifiants.csv` : table des sommets du maillage **dans l'ordre de l'OBJ**,
+  `point_id;X;Y;Z;type;origine` ; `point_id` = indice OBJ (0-based), `type` vaut
+  `POINT`, `CONTOUR`, `TROU`, `GUIDE`, `NOEUD` (nœud de croisement sur une courbe) ou
+  `RAFFINEMENT`.
+- `contraintes_aretes.csv` : arêtes obligatoires dans cet espace d'identifiants,
+  `curve_id;point_a;point_b;type` (`curve_id` = identifiant de la courbe guide,
+  index de trou, `-1` pour le contour).
+- `verification_triangulation.txt` : rapport de vérification indépendante, écrit
+  avec `--verifier` ou par `intrados-verification`.
 
-Codes de sortie : `0` conforme, `1` non conforme (diagnostics d'erreur), `2` entrée
-refusée.
+### Contrat `miumiu.strict.v1`
 
-## 8. Limites explicites
+`rapport_triangulation.json` porte le schéma d'interface ; chaque valeur est mesurée :
+
+| Champ | Mesure |
+|---|---|
+| `schema_version` | `miumiu.strict.v1` |
+| `status` / `mode` / `units` / `tolerance_m` | verdict, mode, `m`, tolérance appliquée |
+| `input.*` | décomptes réellement lus (points, guides, contour, trous) |
+| `mesh.vertex_count`, `triangle_count` | maillage produit |
+| `mesh.new_vertices` | sommets qui ne viennent ni d'un point, ni du tracé d'une courbe |
+| `mesh.moved_vertices` | points du relevé représentés par un autre point à moins de la tolérance |
+| `mesh.unused_input_points` | points du relevé absents du maillage |
+| `mesh.degenerate_faces`, `nonmanifold_edges`, `self_intersections` | contrôles topologiques |
+| `mesh.triangles_outside_domain`, `triangles_inside_holes` | triangles hors contrat |
+| `mesh.max_edge_length_m` | arête 3D la plus longue |
+| `constraints.required_edges`, `covered_edges`, `missing_edges` | couverture des segments contraints |
+| `constraints.point_curve_connections_*` | points situés sur une courbe, et ceux restés connectés au maillage |
+| `diagnostics[]` | `code`, `severity` (`ERROR`/`WARNING`/`INFO`), `message`, et `point_ids` / `curve_ids` lorsqu'ils sont connus |
+| `detail` | sections détaillées (PSLG, maillage, contrôles, paramètres, chemins) |
+
+Le contrôle `E_C ⊆ E_M` est refait indépendamment depuis ces deux tables : chaque
+arête de `contraintes_aretes.csv` doit exister dans l'OBJ. Une arête manquante produit
+`CONTRAINTE_ABSENTE` avec les `curve_ids` concernés ; une table qui ne correspond pas
+aux sommets de l'OBJ produit `IDENTIFIANTS_INCOHERENTS`.
+
+## 11. Limites explicites
 
 - **Une seule carte plane** : une surface comportant des parois quasi verticales ne
   peut pas respecter un critère de longueur 3D, car la projection y écrase la
