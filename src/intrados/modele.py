@@ -94,6 +94,7 @@ class Parametres:
     iterations: int = 6
     angle_minimal: float = 18.0
     plafond_triangles: int = 400000
+    mode: str = "standard"
 
     def __post_init__(self) -> None:
         if self.longueur_max <= 0 or self.longueur_min <= 0:
@@ -102,5 +103,9 @@ class Parametres:
             raise ValueError("longueur_min doit rester inferieure a longueur_max")
         if self.unite not in {"auto", "m", "mm"}:
             raise ValueError("unite attendue : auto, m ou mm")
+        if self.mode not in {"standard", "strict"}:
+            raise ValueError("mode attendu : standard ou strict")
         if self.politique_plis not in {"refus", "ecarter"}:
             raise ValueError("politique_plis attendue : refus ou ecarter")
+        if self.mode == "strict" and self.politique_plis != "refus":
+            raise ValueError("le mode strict refuse d'ecarter des plis geometriques")

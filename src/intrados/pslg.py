@@ -334,6 +334,25 @@ def construire(
         uv_points = chart.projeter(points)
         dedans = shapely.covers(domaine, shapely.points(uv_points))
         if (~dedans).any():
+            if parametres.mode == "strict":
+                dehors = points[~dedans]
+                raise ErreurEntree(
+                    "POINTS_HORS_DOMAINE",
+                    "le mode strict refuse les points situes hors du domaine",
+                    {
+                        "hors_domaine": int(len(dehors)),
+                        "conserves": int(dedans.sum()),
+                        "carte": chart.nom,
+                        "emprise_hors_domaine": (
+                            round(float(dehors[:, 0].min()), 2),
+                            round(float(dehors[:, 0].max()), 2),
+                            round(float(dehors[:, 1].min()), 2),
+                            round(float(dehors[:, 1].max()), 2),
+                            round(float(dehors[:, 2].min()), 2),
+                            round(float(dehors[:, 2].max()), 2),
+                        ),
+                    },
+                )
             journal.avertissement(
                 "POINTS_HORS_DOMAINE",
                 "points source hors du domaine ecartes",
@@ -449,14 +468,17 @@ def construire(
     modifies, segments = _decouper_t_jonctions(uv, segments, tolerance)
     journal.information("T_JONCTIONS", "segments decoupes sur des sommets interieurs", nb=modifies)
 
-    decoupes, uv, xyz, segments = _decouper_longueurs(
-        uv,
-        xyz,
-        segments,
-        parametres.longueur_max,
-        tolerance,
-        lambda points: chart.reconstruire(points, releve(points)),
-    )
+    if parametres.mode == "strict":
+        decoupes = 0
+    else:
+        decoupes, uv, xyz, segments = _decouper_longueurs(
+            uv,
+            xyz,
+            segments,
+            parametres.longueur_max,
+            tolerance,
+            lambda points: chart.reconstruire(points, releve(points)),
+        )
     if decoupes:
         journal.information("SEGMENTS_DECOUPES", "segments contraints scindes a la longueur maximale", nb=decoupes)
         exact_mask = np.array([indice in exact_xyz for indice in range(len(uv))], dtype=bool)

@@ -10,9 +10,11 @@ import shapely
 from shapely.geometry import Polygon
 
 from .chart import Releve, choisir_chart
+from .conformite import aretes_contraintes, construire as construire_conformite
+from .conformite import ecrire_aretes_contraintes, ecrire_identifiants, identifiants
 from .controles import controler
 from .csv_rhino import lire_jeu
-from .export import ecrire_json, ecrire_obj, ecrire_rapport, preparer_sortie, resume
+from .export import ecrire_contraintes, ecrire_json, ecrire_obj, ecrire_rapport, preparer_sortie
 from .maillage import Maillage, Surface, mailler
 from .modele import Courbe, JeuDonnees, MaillageReference, Parametres
 from .pslg import Pslg, construire
@@ -21,6 +23,9 @@ from .unites import resoudre_unite
 from .validation import Journal
 
 NOM_MAILLAGE = "intrados_maillage.obj"
+NOM_CONTRAINTES = "contraintes_retenues.csv"
+NOM_IDENTIFIANTS = "points_identifiants.csv"
+NOM_ARETES = "contraintes_aretes.csv"
 NOM_RAPPORT = "rapport_triangulation.txt"
 NOM_RESUME = "rapport_triangulation.json"
 
@@ -34,6 +39,14 @@ class Resultat:
     controles: dict = field(default_factory=dict)
     sections: dict = field(default_factory=dict)
     chemins: dict = field(default_factory=dict)
+
+    @property
+    def verdict(self) -> str:
+        return self.journal.verdict()
+
+    @property
+    def importable(self) -> bool:
+        return self.verdict != "REFUSE"
 
 
 def _mettre_a_l_echelle(jeu: JeuDonnees, facteur: float) -> JeuDonnees:
@@ -154,6 +167,13 @@ def executer(
         "unite appliquee a la geometrie",
         **trace_unites,
     )
+    if parametres.mode == "strict":
+        journal.information(
+            "MODE_STRICT",
+            "mode strict : aucun sommet ajoute, contraintes et domaine imperatifs",
+            longueur_max_recherchee=parametres.longueur_max,
+            longueur_min_alerte=parametres.longueur_min,
+        )
 
     surface_points = _points_de_surface(jeu)
     segments3d = []
@@ -189,8 +209,18 @@ def executer(
     reference = controler_reference(jeu, maillage, parametres, journal)
 
     dossier_sortie = preparer_sortie(sortie)
+    table_identifiants = identifiants(jeu, pslg, maillage, parametres.tolerance)
     chemins = {
         "maillage": ecrire_obj(os.path.join(dossier_sortie, NOM_MAILLAGE), maillage),
+        "contraintes": ecrire_contraintes(
+            os.path.join(dossier_sortie, NOM_CONTRAINTES), pslg
+        ),
+        "identifiants": ecrire_identifiants(
+            os.path.join(dossier_sortie, NOM_IDENTIFIANTS), table_identifiants
+        ),
+        "aretes": ecrire_aretes_contraintes(
+            os.path.join(dossier_sortie, NOM_ARETES), aretes_contraintes(pslg)
+        ),
     }
     sections = {
         "ENTREE": entree,
@@ -207,6 +237,8 @@ def executer(
         "CONTROLES": controles,
         "REFERENCE": reference,
         "PARAMETRES": {
+            "mode": parametres.mode,
+            "verdict": journal.verdict(),
             "longueur_max": parametres.longueur_max,
             "longueur_min": parametres.longueur_min,
             "tolerance": parametres.tolerance,
@@ -214,13 +246,36 @@ def executer(
             "politique_plis": parametres.politique_plis,
         },
     }
+    conformite = construire_conformite(jeu, pslg, maillage, controles, parametres, journal)
+    sections["CONFORMITE"] = {
+        "schema": conformite["schema_version"],
+        "statut": conformite["status"],
+        "sommets_ajoutes": conformite["mesh"]["new_vertices"],
+        "points_non_representes": conformite["mesh"]["unused_input_points"],
+        "connexions_preservees": "%d / %d"
+        % (
+            conformite["constraints"]["point_curve_connections_preserved"],
+            conformite["constraints"]["point_curve_connections_expected"],
+        ),
+    }
     chemins["rapport"] = ecrire_rapport(os.path.join(dossier_sortie, NOM_RAPPORT), journal, sections)
-    chemins["resume"] = ecrire_json(
-        os.path.join(dossier_sortie, NOM_RESUME), resume(maillage, pslg, journal, controles)
-    )
+    conformite["detail"] = {
+        "verdict": journal.verdict(),
+        "importable": journal.verdict() != "REFUSE",
+        "maillage_importable": chemins["maillage"],
+        "sommets_ajoutes_triangle": maillage.statistiques.get("sommets_ajoutes"),
+        "erreurs": [diagnostic.ligne() for diagnostic in journal.erreurs],
+        "avertissements": [diagnostic.ligne() for diagnostic in journal.avertissements],
+        "pslg": pslg.statistiques,
+        "maillage": maillage.statistiques,
+        "controles": controles,
+        "parametres": sections["PARAMETRES"],
+        "chemins": chemins,
+    }
+    chemins["resume"] = ecrire_json(os.path.join(dossier_sortie, NOM_RESUME), conformite)
 
     return Resultat(
-        conforme=not journal.erreurs,
+        conforme=journal.verdict() == "CONFORME",
         journal=journal,
         pslg=pslg,
         maillage=maillage,

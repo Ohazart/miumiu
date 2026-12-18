@@ -60,6 +60,7 @@ def controler(
     euler_attendu = 1 - len(pslg.trous_uv)
     frontieres = int((nombres == 1).sum())
     boucles = _boucles_frontiere(uniques, nombres)
+    non_manifold = int((nombres > 2).sum())
 
     centroides = uv[triangles].mean(axis=1)
     dans_domaine = shapely.covers(pslg.domaine, shapely.points(centroides))
@@ -69,6 +70,8 @@ def controler(
         polygone = Polygon(anneau)
         if len(centroides):
             dans_trou += int(shapely.contains_xy(polygone, centroides[:, 0], centroides[:, 1]).sum())
+
+    superposes = _triangles_superposes(triangles, uv, parametres.tolerance)
 
     angles = _angles(triangles, uv)
     angle_minimal = float(angles.min()) if len(angles) else 0.0
@@ -87,6 +90,8 @@ def controler(
         "triangles_degeneres": degenerees,
         "triangles_hors_domaine": hors_domaine,
         "triangles_dans_trou": dans_trou,
+        "aretes_non_manifold": non_manifold,
+        "triangles_superposes": superposes,
         "couverture_minimale": maillage.couverture_minimale,
         "contraintes_non_couvertes": len(maillage.contraintes_non_couvertes),
         "angle_minimal": angle_minimal,
@@ -121,8 +126,14 @@ def controler(
         journal.erreur("TRIANGLES_HORS_DOMAINE", "triangles hors du domaine", nb=hors_domaine)
     if dans_trou:
         journal.erreur("TROU_ENVAHI", "triangles a l'interieur d'un trou", nb=dans_trou)
-    if int((nombres > 2).sum()):
-        journal.erreur("NON_MANIFOLD", "aretes partagees par plus de deux triangles", nb=int((nombres > 2).sum()))
+    if non_manifold:
+        journal.erreur("NON_MANIFOLD", "aretes partagees par plus de deux triangles", nb=non_manifold)
+    if superposes:
+        journal.erreur(
+            "TRIANGLES_SUPERPOSES",
+            "triangles qui se recouvrent dans la carte : la surface est double ou repliee",
+            nb=superposes,
+        )
     if boucles != 1 + len(pslg.trous_uv):
         journal.avertissement(
             "BOUCLES_FRONTIERE",
@@ -134,12 +145,21 @@ def controler(
         journal.avertissement("CARACTERISTIQUE_EULER", "caracteristique d'Euler inattendue", trouve=euler, attendu=euler_attendu)
     trop_longues = longueurs > parametres.longueur_max * 1.001
     if trop_longues.any():
-        journal.erreur(
-            "ARETES_TROP_LONGUES",
-            "aretes depassant la longueur maximale apres raffinement",
-            nb=int(trop_longues.sum()),
-            longueur_max=parametres.longueur_max,
-        )
+        if parametres.mode == "strict":
+            journal.avertissement(
+                "ARETES_TROP_LONGUES",
+                "aretes depassant la longueur maximale : critere recherche, "
+                "inatteignable sans ajouter de sommets",
+                nb=int(trop_longues.sum()),
+                longueur_max=parametres.longueur_max,
+            )
+        else:
+            journal.erreur(
+                "ARETES_TROP_LONGUES",
+                "aretes depassant la longueur maximale apres raffinement",
+                nb=int(trop_longues.sum()),
+                longueur_max=parametres.longueur_max,
+            )
         _diagnostiquer_raideur(uniques[trop_longues], uv, xyz, journal)
     if maillage.statistiques["aretes_trop_courtes"]:
         journal.avertissement(
@@ -178,6 +198,27 @@ def _diagnostiquer_raideur(aretes: np.ndarray, uv: np.ndarray, xyz: np.ndarray, 
             round(float(points[:, 2].max()), 2),
         ),
     )
+
+
+def _triangles_superposes(triangles: np.ndarray, uv: np.ndarray, tolerance: float) -> int:
+    """Paires de triangles non adjacents dont les projections se recouvrent."""
+
+    if len(triangles) < 2:
+        return 0
+    polygones = [Polygon(uv[triangle]) for triangle in triangles]
+    arbre = shapely.STRtree(polygones)
+    gauche, droite = arbre.query(polygones, predicate="intersects")
+    paires = 0
+    seuil = max(tolerance * tolerance, 1e-12)
+    for i, j in zip(gauche.tolist(), droite.tolist()):
+        if i >= j:
+            continue
+        if len(set(triangles[i].tolist()) & set(triangles[j].tolist())):
+            continue
+        aire = polygones[i].intersection(polygones[j]).area
+        if aire > seuil:
+            paires += 1
+    return paires
 
 
 def _aires_signees(triangles: np.ndarray, uv: np.ndarray) -> np.ndarray:

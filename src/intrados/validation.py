@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 SEVERITES = ("ERREUR", "AVERTISSEMENT", "INFORMATION")
+VERDICTS = ("CONFORME", "AVERTISSEMENT", "REFUSE")
 
 
 @dataclass(frozen=True)
@@ -76,3 +77,12 @@ class Journal:
 
     def compte(self, severite: str) -> int:
         return len(self.par_severite(severite))
+
+    def verdict(self) -> str:
+        """Verdict a trois niveaux : une erreur bloque, un avertissement nuance."""
+
+        if self.erreurs:
+            return "REFUSE"
+        if self.avertissements:
+            return "AVERTISSEMENT"
+        return "CONFORME"

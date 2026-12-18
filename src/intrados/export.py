@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import os
 
+import numpy as np
+
 from .maillage import Maillage
 from .pslg import Pslg
 from .validation import Journal
@@ -23,6 +25,36 @@ def ecrire_obj(chemin: str, maillage: Maillage) -> str:
     return chemin
 
 
+def ecrire_contraintes(chemin: str, pslg: Pslg) -> str:
+    """Ecrit les segments contraints retenus : le contrat que le maillage doit honorer."""
+
+    with open(chemin, "w", encoding="ascii") as flux:
+        flux.write("idx;x1;y1;z1;x2;y2;z2\n")
+        for indice, (a, b) in enumerate(pslg.segments.tolist()):
+            debut, fin = pslg.xyz[a], pslg.xyz[b]
+            flux.write(
+                "%d;%.9f;%.9f;%.9f;%.9f;%.9f;%.9f\n"
+                % (indice, debut[0], debut[1], debut[2], fin[0], fin[1], fin[2])
+            )
+    return chemin
+
+
+def lire_contraintes(chemin: str) -> np.ndarray:
+    segments = []
+    with open(chemin, "r", encoding="ascii") as flux:
+        next(flux, None)
+        for ligne in flux:
+            morceaux = ligne.strip().replace(",", ".").split(";")
+            if len(morceaux) != 7:
+                continue
+            try:
+                valeurs = [float(valeur) for valeur in morceaux[1:]]
+            except ValueError:
+                continue
+            segments.append([[valeurs[0], valeurs[1], valeurs[2]], [valeurs[3], valeurs[4], valeurs[5]]])
+    return np.asarray(segments, dtype=float).reshape(-1, 2, 3)
+
+
 def ecrire_rapport(chemin: str, journal: Journal, sections: dict) -> str:
     with open(chemin, "w", encoding="utf-8") as flux:
         flux.write("RAPPORT DE TRIANGULATION CONTRAINTE\n")
@@ -39,19 +71,8 @@ def ecrire_rapport(chemin: str, journal: Journal, sections: dict) -> str:
             flux.write("  " + diagnostic.ligne() + "\n")
         flux.write("\n[VERDICT]\n")
         flux.write(f"  erreurs {journal.compte('ERREUR')}, avertissements {journal.compte('AVERTISSEMENT')}\n")
-        flux.write("  CONFORME\n" if not journal.erreurs else "  NON CONFORME\n")
+        flux.write(f"  {journal.verdict()}\n")
     return chemin
-
-
-def resume(maillage: Maillage, pslg: Pslg, journal: Journal, controles: dict) -> dict:
-    return {
-        "conforme": not journal.erreurs,
-        "erreurs": [diagnostic.ligne() for diagnostic in journal.erreurs],
-        "avertissements": [diagnostic.ligne() for diagnostic in journal.avertissements],
-        "pslg": pslg.statistiques,
-        "maillage": maillage.statistiques,
-        "controles": controles,
-    }
 
 
 def ecrire_json(chemin: str, contenu: dict) -> str:

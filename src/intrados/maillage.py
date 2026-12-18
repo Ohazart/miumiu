@@ -123,12 +123,14 @@ def mailler(
     parametres: Parametres,
     journal: Journal,
 ) -> Maillage:
+    strict = parametres.mode == "strict"
     aire_max = parametres.longueur_max**2 * np.sqrt(3.0) / 4.0
-    options = "pQa{aire:.8f}".format(aire=aire_max)
+    options = "pQY" if strict else "pQa{aire:.8f}".format(aire=aire_max)
+    iterations = 0 if strict else parametres.iterations
     extras = np.empty((0, 2))
     sortie: dict | None = None
     iteration = 0
-    for iteration in range(parametres.iterations + 1):
+    for iteration in range(iterations + 1):
         uv_courant = np.vstack([pslg.uv, extras]) if len(extras) else pslg.uv
         sortie = _appeler_triangle(uv_courant, pslg.segments, pslg.trous_uv, options)
         triangles = np.asarray(sortie["triangles"], dtype=np.int64)
@@ -138,7 +140,7 @@ def mailler(
                 "le maillage depasse le plafond configure : relacher longueur_max ou angle_minimal",
                 {"triangles": int(len(triangles)), "plafond": parametres.plafond_triangles},
             )
-        if iteration >= parametres.iterations:
+        if iteration >= iterations:
             break
         uv_maillage = np.asarray(sortie["vertices"], dtype=float)
         xyz_maillage, _ = surface.positions(uv_maillage)
@@ -168,6 +170,13 @@ def mailler(
 
     triangles = np.asarray(sortie["triangles"], dtype=np.int64)
     uv_maillage = np.asarray(sortie["vertices"], dtype=float)
+    sommets_ajoutes = int(len(uv_maillage) - len(uv_courant))
+    if strict and sommets_ajoutes:
+        journal.erreur(
+            "SOMMETS_AJOUTES",
+            "le mode strict interdit l'ajout de sommets : la triangulation en a cree",
+            nb=sommets_ajoutes,
+        )
     uv_maillage, triangles = _nettoyer(uv_maillage, triangles, parametres.tolerance)
     xyz_maillage, exact_maillage = surface.positions(uv_maillage)
 
@@ -199,6 +208,8 @@ def mailler(
         "aire_3d": float(_aires(triangles, xyz_maillage).sum()),
         "angle_minimal": float(_angle_minimal(triangles, uv_maillage)),
         "iterations": int(iteration),
+        "mode": parametres.mode,
+        "sommets_ajoutes": sommets_ajoutes,
     }
 
     return Maillage(
