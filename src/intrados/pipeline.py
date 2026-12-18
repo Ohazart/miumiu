@@ -14,8 +14,9 @@ from .controles import controler
 from .csv_rhino import lire_jeu
 from .export import ecrire_json, ecrire_obj, ecrire_rapport, preparer_sortie, resume
 from .maillage import Maillage, Surface, mailler
-from .modele import Courbe, JeuDonnees, Parametres
+from .modele import Courbe, JeuDonnees, MaillageReference, Parametres
 from .pslg import Pslg, construire
+from .reference import controler_reference
 from .unites import resoudre_unite
 from .validation import Journal
 
@@ -38,12 +39,25 @@ class Resultat:
 def _mettre_a_l_echelle(jeu: JeuDonnees, facteur: float) -> JeuDonnees:
     if facteur == 1.0:
         return jeu
+    reference = jeu.reference
+    if reference is not None:
+        reference = MaillageReference(
+            sommets=reference.sommets * facteur,
+            faces=reference.faces,
+            quadrangles=reference.quadrangles,
+            faces_degenerees=reference.faces_degenerees,
+        )
     return JeuDonnees(
         points=jeu.points * facteur,
         contour=jeu.contour * facteur,
         trous=[trou * facteur for trou in jeu.trous],
-        guides=[Courbe(courbe.identifiant, courbe.ferme, courbe.points * facteur) for courbe in jeu.guides],
+        guides=[
+            Courbe(courbe.identifiant, courbe.ferme, courbe.points * facteur, courbe.lineaire)
+            for courbe in jeu.guides
+        ],
         information=jeu.information,
+        reference=reference,
+        objets=jeu.objets,
     )
 
 
@@ -67,6 +81,36 @@ def _controler_entree(jeu: JeuDonnees, journal: Journal) -> dict:
             uniques=uniques,
         )
     return {"points_lus": int(len(points)), "points_uniques": int(uniques), "ratio": round(float(ratio), 3)}
+
+
+def _controler_export(jeu: JeuDonnees, journal: Journal) -> None:
+    information = jeu.information
+    discretisees = sum(1 for courbe in jeu.guides if not courbe.lineaire)
+    if discretisees:
+        journal.information(
+            "COURBES_DISCRETISEES",
+            "guides issus de la discretisation de courbes non lineaires",
+            nb=discretisees,
+            total=len(jeu.guides),
+        )
+    if information.tolerance_discretisation is not None:
+        journal.information(
+            "TOLERANCE_DISCRETISATION",
+            "tolerance de discretisation declaree par l'export",
+            valeur=information.tolerance_discretisation,
+        )
+    if information.erreurs_export:
+        journal.avertissement(
+            "EXPORT_INCOMPLET",
+            "l'export Rhino signale des erreurs : des objets ont pu etre omis",
+            nb=information.erreurs_export,
+        )
+    if jeu.objets:
+        journal.information(
+            "TRACABILITE",
+            "objets Rhino identifies par GUID",
+            nb=len(jeu.objets),
+        )
 
 
 def _points_de_surface(jeu: JeuDonnees) -> np.ndarray:
@@ -104,6 +148,7 @@ def executer(
         )
     jeu = _mettre_a_l_echelle(jeu, facteur)
     entree = _controler_entree(jeu, journal)
+    _controler_export(jeu, journal)
     journal.information(
         "UNITE_RETENUE",
         "unite appliquee a la geometrie",
@@ -141,6 +186,7 @@ def executer(
     surface = Surface(pslg, chart, releve, parametres.tolerance)
     maillage = mailler(pslg, surface, parametres, journal)
     controles = controler(maillage, pslg, parametres, journal)
+    reference = controler_reference(jeu, maillage, parametres, journal)
 
     dossier_sortie = preparer_sortie(sortie)
     chemins = {
@@ -159,6 +205,7 @@ def executer(
         "PSLG": pslg.statistiques,
         "MAILLAGE": maillage.statistiques,
         "CONTROLES": controles,
+        "REFERENCE": reference,
         "PARAMETRES": {
             "longueur_max": parametres.longueur_max,
             "longueur_min": parametres.longueur_min,

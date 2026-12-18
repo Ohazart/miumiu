@@ -9,7 +9,7 @@ import re
 
 import numpy as np
 
-from .modele import Courbe, InfoExport, JeuDonnees
+from .modele import Courbe, InfoExport, JeuDonnees, MaillageReference, ObjetRhino
 from .validation import ErreurEntree
 
 _UNITES = {
@@ -68,6 +68,7 @@ def lire_courbes(chemin: str) -> list[Courbe]:
     lignes = _colonnes(chemin, ("courbe", "idx", "X", "Y", "Z"))
     par_courbe: dict[int, list[tuple[int, tuple[float, float, float]]]] = {}
     ferme: dict[int, bool] = {}
+    lineaire: dict[int, bool] = {}
     for index, ligne in enumerate(lignes):
         contexte = f"{os.path.basename(chemin)}:{index + 2}"
         identifiant = int(nombre(ligne["courbe"], contexte))
@@ -76,6 +77,8 @@ def lire_courbes(chemin: str) -> list[Courbe]:
         par_courbe.setdefault(identifiant, []).append((indice, triplet))
         if "ferme" in ligne and ligne["ferme"] not in (None, ""):
             ferme[identifiant] = bool(int(nombre(ligne["ferme"], contexte)))
+        if "lineaire" in ligne and ligne["lineaire"] not in (None, ""):
+            lineaire[identifiant] = bool(int(nombre(ligne["lineaire"], contexte)))
     courbes = []
     for identifiant, elements in par_courbe.items():
         elements.sort(key=lambda element: element[0])
@@ -91,6 +94,7 @@ def lire_courbes(chemin: str) -> list[Courbe]:
                 identifiant=identifiant,
                 ferme=ferme.get(identifiant, False),
                 points=np.array([point for _, point in elements], dtype=float),
+                lineaire=lineaire.get(identifiant, True),
             )
         )
     courbes.sort(key=lambda courbe: courbe.identifiant)
@@ -102,20 +106,38 @@ def lire_info(chemin: str) -> InfoExport:
         return InfoExport()
     with open(chemin, encoding="utf-8-sig") as flux:
         texte = flux.read()
+
+    motifs = {
+        "unite": re.compile(r"^Unites du document\s*:\s*(.+?)\s*$", re.IGNORECASE | re.MULTILINE),
+        "tolerance": re.compile(
+            r"^Tolerance absolue du document\s*:\s*([-+]?[\d.,]+(?:[eE][-+]?\d+)?)\s*$",
+            re.IGNORECASE | re.MULTILINE,
+        ),
+        "discretisation": re.compile(
+            r"^Tolerance discretisation\s*:\s*([-+]?[\d.,]+(?:[eE][-+]?\d+)?)\s*$",
+            re.IGNORECASE | re.MULTILINE,
+        ),
+        "points": re.compile(r"^Points\s*:\s*(\d+)\s*$", re.IGNORECASE | re.MULTILINE),
+        "erreurs": re.compile(r"^Erreurs export\s*:\s*(\d+)\s*$", re.IGNORECASE | re.MULTILINE),
+    }
+    valeurs = {cle: motif.search(texte) for cle, motif in motifs.items()}
+
     unite = None
-    tolerance = None
-    nb_points = None
-    bbox = None
-    for ligne in texte.splitlines():
-        propre = ligne.strip()
-        if propre.lower().startswith("unites du document"):
-            valeur = propre.split(":", 1)[-1].strip().lower()
-            unite = _UNITES.get(valeur, valeur or None)
-        elif propre.lower().startswith("tolerance absolue"):
-            tolerance = nombre(propre.split(":", 1)[-1], "tolerance")
-        elif propre.lower().startswith("points") and ":" in propre:
-            nb_points = int(nombre(propre.split(":", 1)[-1], "points"))
+    if valeurs["unite"]:
+        brut = valeurs["unite"].group(1).strip().lower()
+        unite = _UNITES.get(brut, brut or None)
+
+    tolerance = nombre(valeurs["tolerance"].group(1), "tolerance") if valeurs["tolerance"] else None
+    discretisation = (
+        nombre(valeurs["discretisation"].group(1), "discretisation")
+        if valeurs["discretisation"]
+        else None
+    )
+    nb_points = int(valeurs["points"].group(1)) if valeurs["points"] else None
+    erreurs = int(valeurs["erreurs"].group(1)) if valeurs["erreurs"] else None
+
     bornes = re.findall(r"(X|Y|Z) min/max\s*:\s*([\d.,]+)\s*/\s*([\d.,]+)", texte)
+    bbox = None
     if len(bornes) == 3:
         ordonnees = {axe: (nombre(bas, "bbox"), nombre(haut, "bbox")) for axe, bas, haut in bornes}
         bbox = (
@@ -126,7 +148,129 @@ def lire_info(chemin: str) -> InfoExport:
             ordonnees["Z"][0],
             ordonnees["Z"][1],
         )
-    return InfoExport(unite, tolerance, nb_points, bbox)
+
+    maillages: list[tuple[int, int, int, int]] = []
+    detaille = re.compile(
+        r"Maillage\s+(\d+)\s*:\s*(\d+)\s+sommets,\s*(\d+)\s+triangles,\s*(\d+)\s+quadrilateres",
+        re.IGNORECASE,
+    )
+    simple = re.compile(r"Maillage\s+(\d+)\s*:\s*(\d+)\s+sommets,\s*(\d+)\s+faces", re.IGNORECASE)
+    for ligne in texte.splitlines():
+        propre = ligne.strip()
+        correspondance = detaille.match(propre)
+        if correspondance:
+            maillages.append(tuple(int(valeur) for valeur in correspondance.groups()))
+            continue
+        correspondance = simple.match(propre)
+        if correspondance:
+            index, sommets, faces = (int(valeur) for valeur in correspondance.groups())
+            maillages.append((index, sommets, faces, -1))
+
+    return InfoExport(
+        unite_declaree=unite,
+        tolerance_document=tolerance,
+        nb_points_declares=nb_points,
+        bbox_declaree=bbox,
+        tolerance_discretisation=discretisation,
+        erreurs_export=erreurs,
+        maillages_declares=tuple(maillages),
+    )
+
+
+def lire_objets(chemin: str) -> tuple[ObjetRhino, ...]:
+    if not os.path.exists(chemin):
+        return ()
+    lignes = _colonnes(chemin, ("type", "index", "guid"))
+    objets: list[ObjetRhino] = []
+    for position, ligne in enumerate(lignes):
+        contexte = f"{os.path.basename(chemin)}:{position + 2}"
+        objets.append(
+            ObjetRhino(
+                type=(ligne.get("type") or "").strip(),
+                index=int(nombre(ligne["index"], contexte)),
+                guid=(ligne.get("guid") or "").strip(),
+                nom=(ligne.get("nom") or "").strip(),
+                calque=(ligne.get("calque") or "").strip(),
+            )
+        )
+    return tuple(objets)
+
+
+def lire_maillage_reference(dossier: str) -> MaillageReference | None:
+    chemin_sommets = os.path.join(dossier, "mesh_sommets.csv")
+    chemin_faces = os.path.join(dossier, "mesh_faces.csv")
+    if not (os.path.exists(chemin_sommets) and os.path.exists(chemin_faces)):
+        return None
+
+    lignes_sommets = _colonnes(chemin_sommets, ("maillage", "idx", "X", "Y", "Z"))
+    lignes_faces = _colonnes(chemin_faces, ("maillage", "A", "B", "C", "D"))
+
+    par_maillage: dict[int, dict[int, tuple[float, float, float]]] = {}
+    for position, ligne in enumerate(lignes_sommets):
+        contexte = f"{os.path.basename(chemin_sommets)}:{position + 2}"
+        maillage = int(nombre(ligne["maillage"], contexte))
+        indice = int(nombre(ligne["idx"], contexte))
+        point = tuple(nombre(ligne[cle], contexte) for cle in ("X", "Y", "Z"))
+        par_maillage.setdefault(maillage, {})[indice] = point
+
+    decalages: dict[int, int] = {}
+    blocs: list[list[tuple[float, float, float]]] = []
+    compteur = 0
+    for maillage in sorted(par_maillage):
+        indices = sorted(par_maillage[maillage])
+        if indices != list(range(len(indices))):
+            raise ErreurEntree(
+                "MAILLAGE_INDICES_DISCONTINUS",
+                "les indices de sommets d'un maillage ne sont pas consecutifs",
+                {"maillage": maillage},
+            )
+        decalages[maillage] = compteur
+        blocs.append([par_maillage[maillage][indice] for indice in indices])
+        compteur += len(indices)
+
+    sommets = np.array([point for bloc in blocs for point in bloc], dtype=float)
+    faces: list[tuple[int, int, int]] = []
+    quadrangles = 0
+    degenerees = 0
+    for position, ligne in enumerate(lignes_faces):
+        contexte = f"{os.path.basename(chemin_faces)}:{position + 2}"
+        maillage = int(nombre(ligne["maillage"], contexte))
+        if maillage not in decalages:
+            raise ErreurEntree(
+                "MAILLAGE_FACE_ORPHELINE",
+                "face rattachee a un maillage sans sommets",
+                {"maillage": maillage},
+            )
+        nombre_sommets = len(par_maillage[maillage])
+        a, b, c, d = (int(nombre(ligne[cle], contexte)) for cle in ("A", "B", "C", "D"))
+        for indice in (a, b, c, d):
+            if not 0 <= indice < nombre_sommets:
+                raise ErreurEntree(
+                    "MAILLAGE_INDICE_INVALIDE",
+                    "indice de sommet hors du maillage",
+                    {"maillage": maillage, "indice": indice, "sommets": nombre_sommets},
+                )
+        type_face = (ligne.get("type_face") or "").strip().upper()
+        if type_face:
+            est_quad = type_face.startswith("QUAD")
+        else:
+            est_quad = d != c
+        decalage = decalages[maillage]
+        if est_quad:
+            quadrangles += 1
+            faces.append((decalage + a, decalage + b, decalage + c))
+            faces.append((decalage + a, decalage + c, decalage + d))
+        else:
+            faces.append((decalage + a, decalage + b, decalage + c))
+
+    retenues = [face for face in faces if len(set(face)) == 3]
+    degenerees = len(faces) - len(retenues)
+    return MaillageReference(
+        sommets=sommets,
+        faces=np.array(retenues, dtype=np.int64),
+        quadrangles=quadrangles,
+        faces_degenerees=degenerees,
+    )
 
 
 def _premier_fichier(dossier: str, motifs: tuple[str, ...]) -> str | None:
@@ -172,6 +316,8 @@ def lire_jeu(dossier: str, fichier_points: str | None = None) -> JeuDonnees:
         trous=[_fermer(courbe.points) for courbe in trous],
         guides=guides,
         information=information,
+        reference=lire_maillage_reference(dossier),
+        objets=lire_objets(os.path.join(dossier, "objets_rhino.csv")),
     )
 
 

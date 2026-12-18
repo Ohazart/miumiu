@@ -28,6 +28,8 @@ def ecrire_rapport(chemin: str, journal: Journal, sections: dict) -> str:
         flux.write("RAPPORT DE TRIANGULATION CONTRAINTE\n")
         flux.write("=" * 40 + "\n\n")
         for titre, contenu in sections.items():
+            if not contenu:
+                continue
             flux.write(f"[{titre}]\n")
             for cle, valeur in contenu.items():
                 flux.write(f"  {cle:32s} {valeur}\n")
