@@ -17,6 +17,14 @@ pip install -e ".[dev]"
 Dépendances : `numpy`, `scipy`, `shapely`, `triangle` (triangulation contrainte de
 Shewchuk).
 
+### Export depuis Rhino 6
+
+`rhino/export_intrados_rhino6.py` (IronPython 2.7) écrit les fichiers attendus sans
+modifier le document : points, contour, trous, guides, maillage de référence, GUID des
+objets et `info.txt`. Le contrat d'échange et le traitement des anomalies sont décrits
+dans `docs/export_rhino.md`. Le script est exécuté par les tests avec des modules Rhino
+simulés ; son exécution dans Rhino 6 reste à valider sur une copie du modèle.
+
 ### Utilisation
 
 ```bash
@@ -52,6 +60,9 @@ refusée. Le détail figure dans `sortie/rapport_triangulation.txt` et
   de façon homogène, la caractéristique d'Euler est contrôlée.
 - Une non-conformité n'est jamais silencieuse : elle est localisée (par exemple
   `ZONE_PAROI_VERTICALE`) et le code de sortie est non nul.
+- Quand l'export contient un maillage de référence, son étendue, son aire et ses
+  sommets sont recoupés avec le nuage de points (`REFERENCE_INCOHERENTE` en cas
+  d'unité ou de sélection erronée).
 
 ### Résultats mesurés sur les exports du projet
 
@@ -79,7 +90,9 @@ pytest
 ```
 
 Les tests s'appuient sur une voûte synthétique dont la géométrie est connue
-exactement (contraintes croisées, T-jonctions, trou, guides hors domaine, repli).
+exactement (contraintes croisées, T-jonctions, trou, guides hors domaine, repli) et
+sur l'exécution du script d'export Rhino avec des modules simulés, jusqu'à la lecture
+et au maillage par `src/intrados`.
 La validation sur les exports réels s'active par variable d'environnement :
 
 ```bash
